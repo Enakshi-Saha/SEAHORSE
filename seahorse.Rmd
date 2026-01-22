@@ -1,0 +1,147 @@
+# Uncovering Associations among Genes and Phenotypes with SEAHORSE
+Author: Enakshi Saha<sup>1</sup>
+
+<sup>1</sup>Department of Biostatistics, Harvard T. H. Chan School of Public Health, Boston, MA, USA.
+
+# 1. Introduction
+
+SEAHORSE (Serendipity Engine Assaying Heterogenous Omics-Related Sampling Experiments) is a tool for exploratory data analysis designed to allow users to identify both expected and unexpected associations within large data sets; SEAHORSE allows users to ask and answer questions about individual variables or cohorts. Given gene expression and clinical data from a particular cohort such as a specific tissue from the Genotype Tissue Expression (GTEx) Project or a particular cancer type from The CancerGenome Atlas (TCGA), seahorse identifies pairs of most correlated genes, and also genes and biological pathways strongly associated to any given phenotype.
+
+You need to set the `runserver` parameter to 1, if you're running this vignette on the server. Otherwise, if the vignette is ran locally this parameter has to be set to 0.
+
+
+
+```R
+runserver=1
+```
+
+If you are running this vignette locally, you need to install SEAHORSE through the netZooR package by following the instructions here: https://netzoo.github.
+
+Next, we need to load the `netZooR` package to use SEAHORSE.
+
+
+```R
+library(netZooR)
+```
+
+# 2. A Simple Example with Toy Data Generated from GTEx Lung Samples
+We download TPM-normalized RNAseq data from http://gtexportal.org/ and select 200 random lung tissue samples from the GTEx (version 8) database. We choose one categorical phenotype "SEX" and one numeric phenotype "HGHT" (height) to demonstrate how SEAHORSE identifies associations from gene expression and phenotypic data.
+
+The phenotype HGHT is a dbGap-protected and is not publicly available. To protect data privacy we add random noise to the HGHT variable to generate toy phenotypic data for each of the 200 individuals.
+
+We filter out lowly expressed genes (genes with count < 1TPM in at least 5% of all samples).
+
+The expression and the phenotypic data can be downloaded as below.
+
+
+```R
+if (runserver==0){
+    system("curl -O  https://netzoo.s3.us-east-2.amazonaws.com/netzoo/netZooR/tutorial_datasets/seahorse/GTEx_lung_expression_toydata.txt")
+    system("curl -O  https://netzoo.s3.us-east-2.amazonaws.com/netzoo/netZooR/tutorial_datasets/seahorse/GTEx_lung_phenotype_toydata.txt")
+}
+```
+
+On the server, the expression and the phenotypic data can be loaded as follows:
+
+
+```R
+file_path = "/opt/data/netZooR/seahorse/"
+# Load expression data
+expression_data <- read.csv(paste0(file_path, "GTEx_lung_expression_toydata.txt"), sep="")
+# Load phenotypic data
+phenotype_data <- read.csv(paste0(file_path, "GTEx_lung_phenotype_toydata.txt"), sep="")
+```
+
+Let us first print the first 5 rows of the phenotypic data to see what kinds of phenotypes we have.
+
+
+```R
+head(phenotypic_data)
+```
+
+We need to create a vector of same length as the number of phenotypes recording the type ("numeric" or "categorical") of each phenotypic variable. We see from above that "SEX" is a categorical variable with two categories and "HGHT" is a numeric variable.
+
+
+
+```R
+phenotype_dictionary = c("categorical", "numeric")
+```
+
+Next we load a list of biological pathways to perform gene set enrichment analysis for every phenotypic variable, using the association between each gene and the phenotype under consideration. Here we use the KEGG biological pathways downloaded from https://www.gsea-msigdb.org/gsea/msigdb/human/genesets.jsp?collection=H that contains 187 pathways. The pathway file can be downloaded as below:
+
+
+```R
+if (runserver==0){
+    system("curl -O  https://netzoo.s3.us-east-2.amazonaws.com/netzoo/netZooR/tutorial_datasets/seahorse/c2.cp.kegg.v2022.1.Hs.symbols.gmt")
+}
+```
+
+On the server, the list of pathways can be loaded as follows:
+
+
+```R
+# Load KEGG pathways
+library(fgseaRes)
+pathways_KEGG <- gmtPathways(paste0(file_path, "c2.cp.kegg.v2022.1.Hs.symbols.gmt"))
+```
+
+Finally, we run SEAHORSE using the gene expression and the phenotypic data, the phenotype dictionary vector we created and the list of pathways.
+
+
+```R
+results = seahorse(expression = expression_data, phenotype = phenotype_data, 
+                   phenotype_dictionary, pathways = pathways_KEGG)
+```
+
+The SEAHORSE output contains three components: 
+- the coexpression matrix containing Pearson's correlation for every pair of genes.
+- the measure of association between every gene and every phenotype.
+- a table containing the results from gene set enrichment analysis (GSEA) for every phenotype.
+
+Let us examine each component one by one.
+
+First, the gene-gene coexpression matrix can be used to identify most correlated genes. For example, suppose we are interested to find top 10 genes most strongly correlated (positive or negative correlation) with the gene "EGFR". The mutated forms of the EGFR gene have been found in some types of cancer, including non-small cell lung cancer.
+
+
+```R
+# Coexpression matrix
+cor = results$coexpression
+# Coexpression of all genes with EGFR
+cor_EGFR = cor[which(rownames(cor) == "EGFR"),]
+# Top 10 genes (excluding EGFR itself) most correlated with EGFR
+cor_EGFR[order(abs(cor_EGFR),decreasing = T)[2:11]]
+```
+
+We can identify top biological pathways that are most differentially expressed between males and females in lung tissue using the association component of the SEAHORSE results. The association between a categorical phenotype and gene expression is measured by the p-value of an ANOVA test.
+
+
+```R
+# Correlation between height (HGHT) and all genes
+cor_sex = results$phenotype_association[["SEX"]]
+# Top 10 genes most differentially expressed by sex
+cor_sex[order(cor_sex)][1:10]
+```
+
+Next, we identify top genes that are most (positively or negatively) associated with height using the association component of the SEAHORSE results. The association between a numeric phenotype and gene expression is measured by the Pearson correlation coefficient.
+
+
+```R
+# Correlation between height (HGHT) and all genes
+cor_hght = results$phenotype_association[["HGHT"]]
+# Top 10 genes most correlated with height (HGHT)
+cor_hght[order(abs(cor_hght), decreasing = T)][1:10]
+```
+
+We can also identify the biological pathways significantly correlated (say, at a false discovery rate cutoff 0.05) with height in the lung tissue. The following code prints top 5 biological pathways most associated with height.
+
+
+```R
+# Gene set enrichment analysis results for height (HGHT)
+GSEA_hght = results$GSEA[["HGHT"]]
+# Top 5 biological pathways most associated with height.
+GSEA_hght[order(GSEA_hght$padj),][1:5,]
+```
+
+# SEAHORSE Website
+
+link: TBD
